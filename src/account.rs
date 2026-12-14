@@ -272,6 +272,52 @@ pub struct Account {
     pub selected: Option<String>,
     server: String,
 }
+
+const P12_SELECTION: &str = "selected_p12_certificate";
+
+fn p12_key_slot(fingerprint: &str) -> String {
+    format!("p12/{fingerprint}/key")
+}
+
+fn save_p12_key(storage: &Storage, fingerprint: &str, key: &RsaPrivateKey) -> Result<()> {
+    let der = key.to_pkcs8_der()?;
+    storage
+        .store_data(&p12_key_slot(fingerprint), der.as_bytes())
+        .map_err(|_| "无法保存导入的签名私钥")?;
+    storage
+        .store(P12_SELECTION, fingerprint)
+        .map_err(|_| "无法启用导入的签名身份".into())
+}
+
+fn load_signing_key(storage: &Storage, slot: &str) -> Result<RsaPrivateKey> {
+    let raw = Zeroizing::new(
+        storage
+            .retrieve_data(slot)
+            .map_err(|_| "无法读取签名私钥")?
+            .ok_or("没有已保存的签名私钥")?,
+    );
+    RsaPrivateKey::from_pkcs8_der(&raw).map_err(|_| "本地签名私钥无效".into())
+}
+
+fn pinned_signing_key(
+    storage: &Storage,
+    local_slot: &str,
+) -> Result<Option<(String, RsaPrivateKey)>> {
+    if let Some(fingerprint) = storage
+        .retrieve(P12_SELECTION)
+        .map_err(|_| "无法读取当前签名身份")?
+    {
+        let key = load_signing_key(storage, &p12_key_slot(&fingerprint))?;
+        return Ok(Some((fingerprint, key)));
+    }
+    // Existing certificate selections use the original local key slot.
+    storage
+        .retrieve("imported_certificate")
+        .map_err(|_| "无法读取原签名身份")?
+        .map(|fingerprint| Ok((fingerprint, load_signing_key(storage, local_slot)?)))
+        .transpose()
+}
+
 impl Account {
     pub async fn login(
         ws: &Workspace,
@@ -620,27 +666,20 @@ impl Account {
         key.validate().map_err(|_| "invalid RSA private key")?;
         let fp = profiles::fingerprint(leaf.as_der());
         let identity = self.matching_identity(key, Some(&fp)).await?;
-        let der = identity.private_key.to_pkcs8_der()?;
-        let slot = self.key_slot();
-        if let Some(existing) = storage
-            .retrieve_data(&slot)
-            .map_err(|_| "read local key failed")?
-        {
-            let old = RsaPrivateKey::from_pkcs8_der(&Zeroizing::new(existing))
-                .map_err(|_| "existing key invalid; refusing overwrite")?;
-            if old != identity.private_key {
-                return Err(
-                    "a different local signing key already exists; refusing to replace it".into(),
-                );
-            }
+        save_p12_key(storage, &fp, &identity.private_key)
+    }
+
+    pub fn restore_signing_identity(storage: &Storage) -> Result<bool> {
+        let imported = storage
+            .retrieve_data(P12_SELECTION)
+            .map_err(|_| "无法读取当前签名身份")?
+            .is_some();
+        if imported {
+            storage
+                .delete(P12_SELECTION)
+                .map_err(|_| "无法恢复原签名身份")?;
         }
-        storage
-            .store_data(&slot, der.as_bytes())
-            .map_err(|_| "save signing key failed")?;
-        storage
-            .store("imported_certificate", &fp)
-            .map_err(|_| "save certificate selection failed")?;
-        Ok(())
+        Ok(imported)
     }
 
     pub async fn export_p12(&mut self, storage: &Storage, password: &str) -> Result<Vec<u8>> {
@@ -649,17 +688,14 @@ impl Account {
                 "export password must be at least 8 characters and at most 1024 bytes".into(),
             );
         }
-        let raw = Zeroizing::new(
-            storage
-                .retrieve_data(&self.key_slot())
-                .map_err(|_| "read signing key failed")?
-                .ok_or("no local signing key; export cannot create one")?,
-        );
-        let key = RsaPrivateKey::from_pkcs8_der(&raw).map_err(|_| "local key invalid")?;
-        let fp = storage
-            .retrieve("imported_certificate")
-            .map_err(|_| "read certificate selection failed")?;
-        let identity = self.matching_identity(key, fp.as_deref()).await?;
+        let local_slot = self.key_slot();
+        let identity = match pinned_signing_key(storage, &local_slot)? {
+            Some((fp, key)) => self.matching_identity(key, Some(&fp)).await?,
+            None => {
+                let key = load_signing_key(storage, &local_slot)?;
+                self.matching_identity(key, None).await?
+            }
+        };
         identity
             .as_p12(password)
             .await
@@ -684,22 +720,12 @@ impl Account {
         {
             return Err("此 IPA 不支持自签工具私钥兼容模式，请取消该选项后签名".into());
         }
-        let certificate_identity = if let Some(fp) = storage
-            .retrieve("imported_certificate")
-            .map_err(|_| "read imported certificate selection failed")?
-        {
-            let raw = Zeroizing::new(
-                storage
-                    .retrieve_data(&self.key_slot())
-                    .map_err(|_| "read local key failed")?
-                    .ok_or("imported signing key missing")?,
-            );
-            let key =
-                RsaPrivateKey::from_pkcs8_der(&raw).map_err(|_| "imported signing key invalid")?;
-            Some(self.matching_identity(key, Some(&fp)).await?)
-        } else {
-            None
-        };
+        let certificate_identity =
+            if let Some((fp, key)) = pinned_signing_key(&storage, &self.key_slot())? {
+                Some(self.matching_identity(key, Some(&fp)).await?)
+            } else {
+                None
+            };
         self.dev
             .ensure_device_registered(&team, &device.name, &device.udid, None)
             .await
@@ -782,6 +808,34 @@ pub fn response(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn p12_import_selects_a_separate_key_and_restores_the_original_identity() {
+        let scratch = crate::storage::Scratch::new(&std::env::temp_dir()).unwrap();
+        let storage = Storage::new(scratch.0.clone()).unwrap();
+        let original = RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 1024).unwrap();
+        let imported = RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 1024).unwrap();
+        let local_slot = "test-account/key";
+        let original_fp = profiles::fingerprint(b"original certificate");
+        let imported_fp = profiles::fingerprint(b"imported certificate");
+        storage
+            .store_data(local_slot, original.to_pkcs8_der().unwrap().as_bytes())
+            .unwrap();
+        storage.store("imported_certificate", &original_fp).unwrap();
+
+        save_p12_key(&storage, &imported_fp, &imported).unwrap();
+        let storage = Storage::new(scratch.0.clone()).unwrap();
+        let (fingerprint, key) = pinned_signing_key(&storage, local_slot).unwrap().unwrap();
+        assert_eq!(fingerprint, imported_fp);
+        assert!(key == imported);
+        assert!(load_signing_key(&storage, local_slot).unwrap() == original);
+
+        assert!(Account::restore_signing_identity(&storage).unwrap());
+        let (fingerprint, key) = pinned_signing_key(&storage, local_slot).unwrap().unwrap();
+        assert_eq!(fingerprint, original_fp);
+        assert!(key == original);
+        assert!(!Account::restore_signing_identity(&storage).unwrap());
+    }
 
     #[test]
     fn failed_session_validation_reports_the_service_without_exposing_request_data() {

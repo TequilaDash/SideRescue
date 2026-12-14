@@ -48,7 +48,7 @@ curl -fsSL https://raw.githubusercontent.com/nildeveloper/SideRescue/main/instal
 siderescue
 ```
 
-升级前用 `Ctrl+C` 停止正在运行的 SideRescue，再执行安装命令。安装脚本下载 ARM64 成品，校验 SHA-256 并运行自检。要安装指定版本，将命令中的 `| sh` 改为 `| sh -s -- v0.2.0`。
+升级前用 `Ctrl+C` 停止正在运行的 SideRescue，再执行安装命令。安装脚本下载 ARM64 成品，校验 SHA-256 并运行自检。要安装指定版本，将命令中的 `| sh` 改为 `| sh -s -- v0.3.0`。
 
 手动安装时，下载 `siderescue-linux-arm64.tar.gz` 和 `SHA256SUMS`。校验安装包后解压，在 ARM64 Linux 环境执行 `chmod +x siderescue && ./siderescue`。[GitHub Releases](https://github.com/nildeveloper/SideRescue/releases)
 
@@ -58,7 +58,7 @@ siderescue
 2. 开启 LocalDevVPN，保持设备解锁。在设置中导入配对文件，再连接并读取设备上的应用。
 3. 登录 Apple ID，选择原签名所属的开发者团队。
 
-从 v0.1.0 升级到 v0.2.0 后，请在 Web 重新登录 Apple ID。登录成功后，SideRescue 保存开发者会话及所选团队，重启时向 Apple 验证。启动时可点「跳过自动登录」。连接失败可点「重试连接」，会话失效时请重新登录。
+从 v0.1.0 升级时，请在 Web 重新登录 Apple ID。登录成功后，SideRescue 保存开发者会话及所选团队，重启时向 Apple 验证。启动时可点「跳过自动登录」。连接失败可点「重试连接」，会话失效时请重新登录。
 
 「记住此浏览器（30 天）」用于下次自动打开本地界面，可在设置中取消信任。操作期间建议保持 Pocket Distro 在前台，使用其内置浏览器。
 
@@ -66,6 +66,7 @@ siderescue
 
 - 要**续签** App，在应用列表中选择刷新。SideRescue 核对签名身份和权限后更新描述文件，保留已安装的 App。实际有效期请在 iPhone 上验证。
 - 要**签名安装** App，先导入 IPA。常规签名在本地使用私钥。为兼容部分自签工具，可在信任 IPA 来源时授权将含私钥的加密 P12 写入 App。
+- 在「证书备份」中导入当前团队的有效 P12 后，后续签名和证书备份使用导入的身份。可点击「切回原签名身份」恢复原来的选择。
 - **安装中断后**，连接原设备并刷新应用列表，在 iPhone 上确认安装已结束，再回到 Web 点「确认并清理」。待核对记录可在服务重启后继续处理。
 
 ## CLI 与快捷指令
@@ -104,7 +105,7 @@ sh scripts/build.sh
 
 本地测试包位于 `dist/siderescue-test.zip`。执行 `sh scripts/release.sh` 可生成正式发布的 ARM64 安装包、对应源码包及 `SHA256SUMS`。
 
-GitHub Actions 支持手动构建。推送与 `Cargo.toml` 版本一致的 `v*` tag（例如 `v0.2.0`）后自动创建 Release。
+GitHub Actions 支持手动构建。推送与 `Cargo.toml` 版本一致的 `v*` tag（例如 `v0.3.0`）后自动创建 Release。
 
 ## 数据与安全
 

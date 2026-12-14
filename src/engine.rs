@@ -207,6 +207,7 @@ pub enum Action {
         password: String,
         confirm: bool,
     },
+    RestoreSigningIdentity,
     ExportCertificate {
         password: String,
         confirm: bool,
@@ -237,6 +238,7 @@ impl Command {
                 Action::Install { .. } => "install",
                 Action::AcknowledgeInstall { .. } => "acknowledge_install",
                 Action::ImportCertificate { .. } => "import_certificate",
+                Action::RestoreSigningIdentity => "restore_signing_identity",
                 Action::ExportCertificate { .. } => "export_certificate",
                 Action::DiscardSigned => "discard_signed",
             },
@@ -694,11 +696,21 @@ impl Engine {
                     let mut s = lock(&self.state);
                     s.p12_import_ready = !removed;
                     s.message = if removed {
-                        "证书与私钥已导入；已清除暂存 P12"
+                        "已导入并启用 P12 签名身份"
                     } else {
-                        "证书已导入；暂存 P12 未能清除"
+                        "已导入并启用 P12 签名身份，暂存文件未能清除"
                     }
                     .into();
+                }
+                Action::RestoreSigningIdentity => {
+                    let ns = self.account()?.signing_namespace()?;
+                    let storage = self.ws.account_storage(&ns)?;
+                    if Account::restore_signing_identity(&storage)? {
+                        self.invalidate();
+                        self.message("已切回原签名身份");
+                    } else {
+                        self.message("当前已使用原签名身份");
+                    }
                 }
                 Action::ExportCertificate { password, confirm } => {
                     let password = Zeroizing::new(password);

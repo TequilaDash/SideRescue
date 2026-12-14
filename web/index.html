@@ -51,12 +51,13 @@
 <details class="panel"><summary>历史证书</summary><div id="cert-history"></div></details>
 <h2>证书备份</h2>
 <section class="panel">
-<p id="p12-status" class="hint tip info">仅导入当前开发者团队中有效的 RSA 签名证书；不替换不同的本地私钥。</p>
+<p id="p12-status" class="hint tip info">导入当前团队的有效 RSA 签名证书并用于后续签名。</p>
 <label>选择 P12<input type="file" id="p12-file" accept=".p12,.pfx"></label>
 <p id="p12-file-status" class="file-status" role="status" aria-live="polite">选择 .p12 / .pfx 文件（最大 1 MiB）。</p>
 <button id="upload-p12" class="secondary action">暂存 P12</button>
 <label>导入密码<input id="p12-password" type="password" autocomplete="off"></label>
-<button id="import-p12" class="primary action">确认导入</button>
+<button id="import-p12" class="primary action">导入并启用</button>
+<button id="restore-signing-identity" class="plain action">切回原签名身份</button>
 <label>导出密码（至少 8 字符）<input id="export-password" type="password" autocomplete="new-password"></label>
 <button id="export-p12" class="secondary action">生成加密 P12</button>
 <button id="download-p12" class="primary action" hidden>下载证书备份</button>

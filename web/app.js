@@ -10,7 +10,7 @@ let state=null, rendered={}, pending=false, online=false, pollPromise=null, poll
 let countdownTimer=null;
 let unchangedPolls=0,lastProgress='',rememberRequested=false;
 let operation=null, clientFeedback=null, otpPending=false;
-const labels={pairing:'导入配对文件',certificate:'暂存证书',ipa:'导入 IPA',login:'Apple 登录',logout:'退出登录',restore_session:'恢复登录',select_team:'选择团队',portal:'刷新开发者资料',inventory:'读取设备',refresh:'刷新应用',sign:'签名 IPA',install:'安装应用',acknowledge_install:'清理安装暂存',import_certificate:'导入证书',export_certificate:'生成证书备份',discard_signed:'丢弃签名产物'};
+const labels={pairing:'导入配对文件',certificate:'暂存证书',ipa:'导入 IPA',login:'Apple 登录',logout:'退出登录',restore_session:'恢复登录',select_team:'选择团队',portal:'刷新开发者资料',inventory:'读取设备',refresh:'刷新应用',sign:'签名 IPA',install:'安装应用',acknowledge_install:'清理安装暂存',import_certificate:'导入证书',restore_signing_identity:'切回原签名身份',export_certificate:'生成证书备份',discard_signed:'丢弃签名产物'};
 const uploads={
  pairing:{input:'pairing-file',button:'upload-pairing',limit:1024*1024,hint:'支持 .plist / .mobiledevicepairing（最大 1 MiB）。'},
  certificate:{input:'p12-file',button:'upload-p12',limit:1024*1024,hint:'选择 .p12 / .pfx 文件（最大 1 MiB）。'},
@@ -351,7 +351,7 @@ function render(s){
    for(const v of s.portal.certs)(v.active?c:h).append(row(v.name||v.serial||'开发证书',(v.serial||'')+' · '+date(v.expires),v.active?'日期有效':'无效/未知','◇'));
    if(!s.portal.ids.length)empty(a,'没有 App IDs');for(const v of s.portal.ids)a.append(row(v.name||v.id,v.id,date(v.expires)));
  });
- setText('p12-status',s.p12_import_ready?'P12 已暂存，输入密码后导入。':'仅导入当前团队有效 RSA 签名证书，不覆盖不同的本地私钥。');
+ setText('p12-status',s.p12_import_ready?'P12 已暂存，输入密码后导入并启用。':'导入当前团队的有效 RSA 签名证书并用于后续签名。');
  show('download-p12',!!s.p12_export_id);
  show('login-box',!s.logged_in);show('account-box',s.logged_in);
  show('restore-box',!s.logged_in&&s.session==='saved');show('clear-session',!s.logged_in&&s.session!=='missing');
@@ -379,6 +379,7 @@ function updateButtons(){
  if(!state)return;
  for(const id of ['portal','select-team'])el(id).disabled=busy||!state.logged_in;
  el('import-p12').disabled=busy||!state.selected_team||!state.p12_import_ready;
+ el('restore-signing-identity').disabled=busy||!state.selected_team;
  el('export-p12').disabled=busy||!state.selected_team;
  el('download-p12').disabled=busy||!state.p12_export_id;
  el('inventory').disabled=busy||!state.paired;
@@ -500,7 +501,8 @@ for(const [kind,config] of Object.entries(uploads)){
  el(config.button).onclick=()=>upload(kind);
 }
 el('check-pairing').onclick=()=>act({action:'inventory'});
-el('import-p12').onclick=async()=>{if(!await confirmAction('导入证书','仅导入与当前团队匹配的本地签名私钥。','导入'))return;const pass=el('p12-password').value;el('p12-password').value='';act({action:'import_certificate',password:pass,confirm:true});};
+el('import-p12').onclick=async()=>{if(!await confirmAction('导入证书','导入的证书将用于当前团队的后续签名和证书备份，可在此切回原签名身份。','导入并启用'))return;const pass=el('p12-password').value;el('p12-password').value='';act({action:'import_certificate',password:pass,confirm:true});};
+el('restore-signing-identity').onclick=()=>act({action:'restore_signing_identity'});
 el('export-p12').onclick=async()=>{const pass=el('export-password').value;el('export-password').value='';if(pass.length<8){error('导出密码至少需要 8 字符');return;}if(await confirmAction('生成加密证书备份','备份包含私钥，请妥善保存。','生成备份'))act({action:'export_certificate',password:pass,confirm:true});};
 el('download-p12').onclick=async()=>{
  if(!state?.p12_export_id||pending||operation||!online)return;
