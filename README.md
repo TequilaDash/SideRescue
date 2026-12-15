@@ -48,7 +48,7 @@ curl -fsSL https://raw.githubusercontent.com/nildeveloper/SideRescue/main/instal
 siderescue
 ```
 
-升级前用 `Ctrl+C` 停止正在运行的 SideRescue，再执行安装命令。安装脚本下载 ARM64 成品，校验 SHA-256 并运行自检。要安装指定版本，将命令中的 `| sh` 改为 `| sh -s -- v0.3.0`。
+升级前用 `Ctrl+C` 停止正在运行的 SideRescue，再执行安装命令。安装脚本下载 ARM64 成品，校验 SHA-256 并运行自检。要安装指定版本，将命令中的 `| sh` 改为 `| sh -s -- v0.4.0`。
 
 手动安装时，下载 `siderescue-linux-arm64.tar.gz` 和 `SHA256SUMS`。校验安装包后解压，在 ARM64 Linux 环境执行 `chmod +x siderescue && ./siderescue`。[GitHub Releases](https://github.com/nildeveloper/SideRescue/releases)
 
@@ -64,7 +64,7 @@ siderescue
 
 ### 续签与 IPA 安装
 
-- 要**续签** App，在应用列表中选择刷新。SideRescue 核对签名身份和权限后更新描述文件，保留已安装的 App。实际有效期请在 iPhone 上验证。
+- 要**续签** App，在应用列表中选择刷新。网页和 CLI 都按 Apple 当前有效的开发证书核对描述文件和签名权限。通过后更新描述文件，保留已安装的 App。实际有效期请在 iPhone 上验证。
 - 要**签名安装** App，先导入 IPA。常规签名在本地使用私钥。为兼容部分自签工具，可在信任 IPA 来源时授权将含私钥的加密 P12 写入 App。
 - 在「证书备份」中导入当前团队的有效 P12 后，后续签名和证书备份使用导入的身份。可点击「切回原签名身份」恢复原来的选择。
 - **安装中断后**，连接原设备并刷新应用列表，在 iPhone 上确认安装已结束，再回到 Web 点「确认并清理」。待核对记录可在服务重启后继续处理。
@@ -105,7 +105,7 @@ sh scripts/build.sh
 
 本地测试包位于 `dist/siderescue-test.zip`。执行 `sh scripts/release.sh` 可生成正式发布的 ARM64 安装包、对应源码包及 `SHA256SUMS`。
 
-GitHub Actions 支持手动构建。推送与 `Cargo.toml` 版本一致的 `v*` tag（例如 `v0.3.0`）后自动创建 Release。
+GitHub Actions 支持手动构建。推送与 `Cargo.toml` 版本一致的 `v*` tag（例如 `v0.4.0`）后自动创建 Release。
 
 ## 数据与安全
 

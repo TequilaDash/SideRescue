@@ -251,32 +251,48 @@ pub fn check_renewal(
     now: SystemTime,
     already_present: bool,
 ) -> Result<()> {
-    if old.is_empty()
-        || !new.development
+    // Only profiles that can authorize a currently active signer affect renewal.
+    let mut candidates = old
+        .iter()
+        .filter(|p| !p.certs.is_disjoint(active))
+        .peekable();
+    if candidates.peek().is_none() {
+        return Err("没有匹配的旧描述文件包含 Apple 当前有效的签名证书".into());
+    }
+    if !new.development
         || new.bundle_id.contains('*')
         || !new.devices.contains(udid)
         || new.date <= now
         || new.certs.is_empty()
     {
-        return Err(
-            "new profile is not a current exact development profile for this device".into(),
-        );
+        return Err("Apple 返回的描述文件无法用于此设备的开发签名".into());
     }
-    for p in old {
-        if p.team != new.team
-            || p.bundle_id != new.bundle_id
-            || p.prefixes != new.prefixes
-            || !p.development
-            || !p.devices.contains(udid)
-            || p.entitlements != new.entitlements
-            || p.certs.is_empty()
-            || !p.certs.is_subset(&new.certs)
-            || !p.certs.is_subset(active)
+    for p in candidates {
+        if p.team != new.team || p.bundle_id != new.bundle_id || p.prefixes != new.prefixes {
+            return Err("新旧描述文件的团队、App ID 或签名前缀不一致".into());
+        }
+        if !p.development || !p.devices.contains(udid) {
+            return Err("设备上的旧描述文件类型或适用设备不匹配".into());
+        }
+        if p.entitlements != new.entitlements {
+            let field = p
+                .entitlements
+                .keys()
+                .chain(new.entitlements.keys())
+                .find(|key| p.entitlements.get(key.as_str()) != new.entitlements.get(key.as_str()))
+                .map(String::as_str)
+                .unwrap_or("权限集合");
+            let field = field.chars().take(96).collect::<String>();
+            return Err(format!("新旧描述文件的签名权限不一致（{field}）").into());
+        }
+        if p.certs
+            .intersection(active)
+            .any(|fp| !new.certs.contains(fp))
         {
-            return Err("candidate profile certificate/team/entitlement mismatch; full signing may be required".into());
+            return Err("Apple 返回的新描述文件缺少 App 可能仍在使用的签名证书".into());
         }
         if !already_present && (new.date <= p.date || new.uuid == p.uuid) {
-            return Err("Apple did not issue a newer profile".into());
+            return Err("Apple 尚未签发有效期更晚且标识不同的描述文件".into());
         }
     }
     Ok(())
@@ -350,22 +366,54 @@ pub(crate) mod tests {
         assert!(data.is_empty());
     }
     #[test]
-    fn renewal_strict() {
+    fn renewal_checks_expiry_and_entitlements() {
         let old = from_plist(&sample()).unwrap();
-        let mut d = sample();
-        d.insert("UUID".into(), Value::String("new".into()));
-        d.insert(
-            "ExpirationDate".into(),
-            Value::Date(plist::Date::from_xml_format("2027-01-08T00:00:00Z").unwrap()),
-        );
-        let mut new = from_plist(&d).unwrap();
+        let mut new = old.clone();
+        new.uuid = "new".into();
+        new.date += std::time::Duration::from_secs(3600);
         let now = SystemTime::UNIX_EPOCH;
         assert!(check_renewal(&[&old], &new, &old.certs, "UDID", now, false).is_ok());
         assert!(check_renewal(&[&old], &old, &old.certs, "UDID", now, false).is_err());
         assert!(check_renewal(&[&old], &old, &old.certs, "UDID", now, true).is_ok());
-        assert!(check_renewal(&[&old], &old, &BTreeSet::new(), "UDID", now, true).is_err());
+
         new.entitlements
             .insert("extra".into(), Value::Boolean(true));
-        assert!(check_renewal(&[&old], &new, &old.certs, "UDID", now, false).is_err());
+        let entitlements =
+            check_renewal(&[&old], &new, &old.certs, "UDID", now, false).unwrap_err();
+        assert!(entitlements.to_string().contains("签名权限不一致（extra）"));
+    }
+
+    #[test]
+    fn renewal_ignores_inactive_certificates_and_requires_all_active_candidates() {
+        let mut old = from_plist(&sample()).unwrap();
+        let mut new = old.clone();
+        new.uuid = "new".into();
+        new.date += std::time::Duration::from_secs(3600);
+        let mut historical = old.clone();
+        historical.certs = BTreeSet::from(["other-cert".into()]);
+        historical
+            .entitlements
+            .insert("historical".into(), Value::Boolean(true));
+        old.certs.extend(historical.certs.iter().cloned());
+        let candidates = [&old, &historical];
+        let now = SystemTime::UNIX_EPOCH;
+
+        assert!(check_renewal(&candidates, &new, &new.certs, "UDID", now, false).is_ok());
+        assert!(check_renewal(&[&historical], &new, &new.certs, "UDID", now, false).is_err());
+        let missing = check_renewal(&candidates, &new, &old.certs, "UDID", now, false).unwrap_err();
+        assert!(
+            missing
+                .to_string()
+                .contains("缺少 App 可能仍在使用的签名证书")
+        );
+
+        new.certs = old.certs.clone();
+        let mismatched =
+            check_renewal(&candidates, &new, &old.certs, "UDID", now, false).unwrap_err();
+        assert!(
+            mismatched
+                .to_string()
+                .contains("签名权限不一致（historical）")
+        );
     }
 }

@@ -984,9 +984,10 @@ impl Engine {
         }
         let mut parsed = Vec::new();
         for (id, raw) in ids.iter().zip(&fresh) {
-            let p = profiles::parse(raw)?;
+            let p =
+                profiles::parse(raw).map_err(|e| format!("{id} · 无法解析 Apple 描述文件。{e}"))?;
             if &p.bundle_id != id || p.team != team {
-                return Err("Apple returned wrong App ID/team".into());
+                return Err(format!("{id} · Apple 返回的描述文件与 App ID 或团队不匹配").into());
             }
             parsed.push(p);
         }
@@ -1013,12 +1014,11 @@ impl Engine {
         let mut already_present_ids = BTreeSet::new();
         let now = SystemTime::now();
         for ((id, new), raw) in ids.iter().zip(&parsed).zip(&fresh) {
-            let candidates = old
-                .iter()
-                .filter(|p| p.bundle_id == *id && p.team == team)
-                .collect::<Vec<_>>();
+            let app = installed.iter().find(|app| &app.id == id);
+            let candidates = managed::renewal_candidates(&old, new, udid, app);
             let already_present = old_raw.contains(raw);
-            profiles::check_renewal(&candidates, new, &active, udid, now, already_present)?;
+            profiles::check_renewal(&candidates, new, &active, udid, now, already_present)
+                .map_err(|e| format!("{id} · {e}"))?;
             if already_present {
                 already_present_ids.insert(id.clone());
             } else {

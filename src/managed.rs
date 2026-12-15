@@ -39,6 +39,26 @@ pub(crate) fn matches_main(app: &App, p: &Profile) -> bool {
                 .is_some_and(|(prefix, bundle)| bundle == app.id && p.prefixes.contains(prefix))
         })
 }
+
+pub(crate) fn renewal_candidates<'a>(
+    profiles: &'a [Profile],
+    new: &Profile,
+    udid: &str,
+    app: Option<&App>,
+) -> Vec<&'a Profile> {
+    profiles
+        .iter()
+        .filter(|p| {
+            p.bundle_id == new.bundle_id
+                && p.team == new.team
+                // An explicit device list for a development profile rules out
+                // profiles for other devices. Keep ambiguous records for validation.
+                && (!p.development || p.devices.is_empty() || p.devices.contains(udid))
+                && app.is_none_or(|app| matches_main(app, p))
+        })
+        .collect()
+}
+
 pub fn apps(apps: &[App], profiles: &[Profile], udid: &str) -> Vec<ManagedApp> {
     let eligible_profiles: Vec<_> = profiles.iter().filter(|p| eligible(p, udid)).collect();
     let mut result = Vec::new();
@@ -247,5 +267,32 @@ mod tests {
         let mut installed = app("test.app", Some("T"), Some(true));
         installed.application_identifier = Some("X.test.app".into());
         assert!(apps(&[installed], &[profile("test.app", "T", 1)], "device").is_empty());
+    }
+
+    #[test]
+    fn renewal_excludes_profiles_incompatible_with_known_device_or_app_identity() {
+        let mut installed = app("test.app", Some("T"), Some(true));
+        installed.application_identifier = Some("T.test.app".into());
+        let current = profile("test.app", "T", 1);
+        let mut other_device = profile("test.app", "T", 2);
+        other_device.devices = BTreeSet::from(["other-device".into()]);
+        let mut other_prefix = profile("test.app", "T", 3);
+        other_prefix.prefixes = BTreeSet::from(["OTHER".into()]);
+        let mut other_key = profile("test.app", "T", 4);
+        other_key.certs = BTreeSet::from(["other-cert".into()]);
+        let profiles = [current, other_device, other_prefix, other_key];
+
+        let candidates = renewal_candidates(&profiles, &profiles[0], "device", Some(&installed));
+        assert_eq!(
+            candidates
+                .iter()
+                .map(|p| p.uuid.as_str())
+                .collect::<Vec<_>>(),
+            ["test.app-T-1", "test.app-T-4"]
+        );
+        assert_eq!(
+            renewal_candidates(&profiles, &profiles[0], "device", None).len(),
+            3
+        );
     }
 }
